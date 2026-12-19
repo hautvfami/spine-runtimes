@@ -84,7 +84,7 @@ namespace Spine.Unity {
 			set {
 				if (updateTiming == value) return;
 #if USE_THREADED_ANIMATION_UPDATE
-				if (Application.isPlaying && UsesThreadedAnimation && isUpdatedExternally) {
+				if (Application.isPlaying && UsesThreadedAnimation && isActiveAndEnabled) {
 					SkeletonUpdateSystem system = SkeletonUpdateSystem.Instance;
 					if (system) {
 						// unregister from old update timing mode, register for new one.
@@ -120,13 +120,17 @@ namespace Spine.Unity {
 		}
 		public virtual float UsedExternalDeltaTime { get { return ExternalDeltaTime; } }
 
+		/// <summary>Ownership flag, see <see cref="IThreadedRenderer.IsUpdatedExternally"/>.</summary>
 		public bool IsUpdatedExternally {
 			get { return isUpdatedExternally; }
 			set { isUpdatedExternally = value; }
 		}
 
 		protected bool UsesThreadedAnimation {
-			get { return threadedAnimation == SettingsTriState.Enable || RuntimeSettings.UseThreadedAnimation; }
+			get {
+				return threadedAnimation == SettingsTriState.Enable ||
+					(threadedAnimation == SettingsTriState.UseGlobalSetting && RuntimeSettings.UseThreadedAnimation);
+			}
 		}
 
 		public SettingsTriState ThreadedAnimation {
@@ -137,7 +141,7 @@ namespace Spine.Unity {
 
 				SkeletonUpdateSystem system = SkeletonUpdateSystem.Instance;
 				if (system) {
-					if (threadedAnimation == SettingsTriState.Enable || RuntimeSettings.UseThreadedAnimation)
+					if (UsesThreadedAnimation && isActiveAndEnabled)
 						system.RegisterForUpdate(updateTiming, this);
 					else
 						system.UnregisterFromUpdate(updateTiming, this);
@@ -336,7 +340,7 @@ namespace Spine.Unity {
 				skeletonRenderer = this.GetComponent<SkeletonRenderer>();
 
 #if USE_THREADED_ANIMATION_UPDATE
-			if (Application.isPlaying && UsesThreadedAnimation && !isUpdatedExternally) {
+			if (Application.isPlaying && UsesThreadedAnimation) {
 				SkeletonUpdateSystem system = SkeletonUpdateSystem.Instance;
 				if (system)
 					system.RegisterForUpdate(updateTiming, this);
@@ -428,13 +432,8 @@ namespace Spine.Unity {
 
 		/// <summary>
 		/// Main thread update part preparing properties only accessible from main thread.
-		/// To be followed by a potentially threaded call to <see cref="UpdateInternal"/>.
 		/// </summary>
 		public virtual void MainThreadBeforeUpdateInternal () {
-#if USE_THREADED_ANIMATION_UPDATE
-			if (isUpdatedExternally)
-				resolvedDeltaTime = UsedExternalDeltaTime;
-#endif
 			if (deltaTimeOverride != null)
 				deltaTimeOverride(this, ref resolvedDeltaTime);
 
@@ -452,6 +451,19 @@ namespace Spine.Unity {
 		public virtual void MainThreadAfterUpdateInternal () { }
 
 #if USE_THREADED_ANIMATION_UPDATE
+		/// <summary>Main thread preparation of an update performed by SkeletonUpdateSystem or another external
+		/// updater, advancing by <see cref="UsedExternalDeltaTime"/>. Must be followed by <see cref="UpdateExternal"/>
+		/// and <see cref="MainThreadAfterUpdateExternal"/>.</summary>
+		public virtual void MainThreadBeforeUpdateExternal () {
+			resolvedDeltaTime = UsedExternalDeltaTime;
+			MainThreadBeforeUpdateInternal();
+		}
+
+		/// <summary>Main thread completion of an external update, see <see cref="MainThreadBeforeUpdateExternal"/>.</summary>
+		public virtual void MainThreadAfterUpdateExternal () {
+			MainThreadAfterUpdateInternal();
+		}
+
 		public virtual void UpdateExternal (int currentFrameCount, bool calledFromOnlyMainThread = true) {
 			UpdateInternal(resolvedDeltaTime, currentFrameCount, calledFromOnlyMainThread);
 		}
